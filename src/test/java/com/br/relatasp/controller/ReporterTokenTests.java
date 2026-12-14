@@ -1,0 +1,186 @@
+package com.br.relatasp.controller;
+
+import com.br.relatasp.TestLogin;
+import com.br.relatasp.TestMailbox;
+import com.br.relatasp.TestReporters;
+import com.br.relatasp.TestPhotos;
+import com.br.relatasp.TestcontainersConfiguration;
+import com.br.relatasp.config.ReporterJwt;
+import com.br.relatasp.config.ReporterProperties;
+import com.br.relatasp.config.SecurityConfig;
+import com.br.relatasp.config.SecurityProperties;
+import com.br.relatasp.dto.ReporterTokenResponse;
+import com.br.relatasp.model.ReporterRefreshToken;
+import com.br.relatasp.repository.ReporterRefreshTokenRepository;
+import com.br.relatasp.service.ReporterHasher;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class ReporterTokenTests {
+
+    @Autowired MockMvcTester mvc;
+    @Autowired JsonMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ReporterJwt reporterJwt;
+    @Autowired ReporterHasher hasher;
+    @Autowired ReporterProperties reporterProperties;
+    @Autowired SecurityProperties securityProperties;
+    @Autowired ReporterRefreshTokenRepository refreshTokens;
+    @Autowired TestMailbox mailbox;
+
+    @Test
+    void reportStoresOnlyTheHmacOfTheReporter() {
+        ReporterTokenResponse tokens = register();
+        String reporterId = reporterJwt.decoder().decode(tokens.accessToken()).getSubject();
+
+        Long reportId = createReport(tokens.accessToken(), -26.00);
+
+        String stored = jdbc.queryForObject("SELECT reporter_hash FROM report WHERE id = ?", String.class, reportId);
+        assertThat(stored).hasSize(64).isEqualTo(hasher.reporterHash(UUID.fromString(reporterId)))
+                .doesNotContain(reporterId);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reporter_refresh_token WHERE token_hash = ?",
+                Integer.class, ReporterHasher.tokenHash(tokens.refreshToken()))).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reporter_refresh_token WHERE token_hash = ?",
+                Integer.class, tokens.refreshToken())).isZero();
+    }
+
+    @Test
+    void sameReporterKeepsTheSameHashAfterRefresh() {
+        ReporterTokenResponse first = register();
+        ReporterTokenResponse renewed = refresh(first.refreshToken());
+        assertThat(renewed.refreshToken()).isNotEqualTo(first.refreshToken());
+
+        Long before = createReport(first.accessToken(), -26.01);
+        Long after = createReport(renewed.accessToken(), -26.02);
+        Long otherPerson = createReport(register().accessToken(), -26.03);
+
+        assertThat(hashOf(after)).isEqualTo(hashOf(before));
+        assertThat(hashOf(otherPerson)).isNotEqualTo(hashOf(before));
+    }
+
+    @Test
+    void reportRequiresAValidReporterToken() {
+        assertThat(postReport(null, -26.10)).hasStatus(HttpStatus.UNAUTHORIZED)
+                .bodyJson().extractingPath("$.title").isEqualTo("Não autenticado");
+        assertThat(postReport("Bearer nao-e-um-jwt", -26.10)).hasStatus(HttpStatus.UNAUTHORIZED);
+
+        Instant now = Instant.now();
+        UUID someone = UUID.randomUUID();
+        assertThat(postReport(sign(reporterJwt.encoder(), someone, List.of(reporterProperties.audience()),
+                now.minus(Duration.ofHours(1)), now.minus(Duration.ofMinutes(30))), -26.10))
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        JwtEncoder mainKey = new NimbusJwtEncoder(new ImmutableSecret<>(SecurityConfig.secretKey(securityProperties)));
+        assertThat(postReport(sign(mainKey, someone, List.of(reporterProperties.audience()),
+                now, now.plusSeconds(600)), -26.10)).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(postReport(sign(reporterJwt.encoder(), someone, List.of("outra-api"),
+                now, now.plusSeconds(600)), -26.10)).hasStatus(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void reusedRefreshTokenRevokesTheWholeIdentity() {
+        ReporterTokenResponse first = register();
+        ReporterTokenResponse second = refresh(first.refreshToken());
+
+        assertThat(postRefresh(first.refreshToken())).hasStatus(HttpStatus.UNAUTHORIZED)
+                .bodyJson().extractingPath("$.title").isEqualTo("Renovação recusada");
+        assertThat(postRefresh(second.refreshToken())).hasStatus(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void rejectsUnknownExpiredAndMalformedRefreshTokens() {
+        assertThat(postRefresh("token-que-nunca-existiu")).hasStatus(HttpStatus.UNAUTHORIZED);
+
+        Instant past = Instant.now().minus(Duration.ofDays(100));
+        refreshTokens.save(ReporterRefreshToken.of(UUID.randomUUID(), ReporterHasher.tokenHash("vencido"),
+                past, past.plus(Duration.ofDays(90))));
+        assertThat(postRefresh("vencido")).hasStatus(HttpStatus.UNAUTHORIZED);
+
+        assertThat(mvc.post().uri("/api/v1/reporters/refresh").contentType(MediaType.APPLICATION_JSON)
+                .content("{}").exchange()).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void reporterTokensAreShortLived() {
+        ReporterTokenResponse tokens = register();
+        Instant issuedAt = reporterJwt.decoder().decode(tokens.accessToken()).getIssuedAt();
+
+        assertThat(Duration.between(issuedAt, tokens.expiresAt())).isEqualTo(Duration.ofMinutes(15));
+        assertThat(Duration.between(issuedAt, tokens.refreshTokenExpiresAt())).isEqualTo(Duration.ofDays(90));
+        assertThat(reporterJwt.decoder().decode(tokens.accessToken()).getClaims()).doesNotContainKey("roles");
+    }
+
+    private ReporterTokenResponse register() {
+        MvcTestResult result = TestLogin.login(mvc, mailbox, TestReporters.email());
+        assertThat(result).hasStatusOk().bodyJson().extractingPath("$.refreshToken").isNotNull();
+        return json.readValue(result.getResponse().getContentAsByteArray(), ReporterTokenResponse.class);
+    }
+
+    private ReporterTokenResponse refresh(String refreshToken) {
+        MvcTestResult result = postRefresh(refreshToken);
+        assertThat(result).hasStatusOk();
+        return json.readValue(result.getResponse().getContentAsByteArray(), ReporterTokenResponse.class);
+    }
+
+    private MvcTestResult postRefresh(String refreshToken) {
+        return mvc.post().uri("/api/v1/reporters/refresh").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("refreshToken", refreshToken))).exchange();
+    }
+
+    private Long createReport(String accessToken, double latitude) {
+        MvcTestResult result = postReport("Bearer " + accessToken, latitude);
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return ((Number) json.readValue(result.getResponse().getContentAsByteArray(), Map.class)
+                .get("reportId")).longValue();
+    }
+
+    private MvcTestResult postReport(String authorization, double latitude) {
+        var request = mvc.post().uri("/api/v1/reports").multipart()
+                .file("photo", TestPhotos.jpeg())
+                .param("category", "TRASH").param("latitude", String.valueOf(latitude)).param("longitude", "-48.00");
+        if (authorization != null) {
+            request = request.header(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return request.exchange();
+    }
+
+    private String hashOf(Long reportId) {
+        return jdbc.queryForObject("SELECT reporter_hash FROM report WHERE id = ?", String.class, reportId);
+    }
+
+    private String sign(JwtEncoder encoder, UUID subject, List<String> audience, Instant issuedAt, Instant expiresAt) {
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(securityProperties.issuer()).audience(audience).subject(subject.toString())
+                .issuedAt(issuedAt).expiresAt(expiresAt)
+                .build();
+        return "Bearer " + encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+    }
+}

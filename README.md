@@ -1,4 +1,4 @@
-# spbemestar — Zeladoria Urbana Colaborativa
+# Relata SP — Zeladoria Urbana Colaborativa
 
 API para o cidadão reportar problemas urbanos — buracos, lixo descartado irregularmente, postes apagados, calçadas sem acessibilidade — com **deduplicação geoespacial**, **indicadores por bairro** e **dados abertos no padrão Open311**.
 
@@ -174,7 +174,7 @@ Com 20 mil chamados e 40 mil relatos no banco, medimos cada rota (200 chamadas d
 - **O mapa não precisava de cache.** O PostgreSQL usava um plano genérico para a consulta com parâmetros: lia pelo índice geográfico todos os chamados abertos da área e fazia o teste de interseção em `geography`, caro, em cada um antes de ordenar. Na cidade toda eram 100 ms, para 10 ou para 1000 resultados. Agora o filtro é o retângulo da tela em coordenadas planas (`location::geometry && envelope`, com o índice da `V15`), que é exatamente o que o mapa mostra, e só os 500 primeiros buscam categoria e distrito. Os resultados são os mesmos nas áreas testadas. Cache aqui teria pouco acerto: cada pessoa vê um retângulo diferente.
 - **Nada velho na tela de quem relata.** Só vai para o cache o que não muda (o contorno dos distritos, que a importação limpa ao terminar) ou o que já admite alguns segundos de atraso (Open311). O detalhe e "Meus relatos" vêm sempre do banco.
 - **Sem Redis, a API continua.** Um erro do Redis faz a requisição ir ao banco, e a API para de tentá-lo por 30 s, para não pagar a espera em toda chamada; o tempo volta ao de antes do cache. O health `cache` fica `DEGRADED` (ainda 200, o contêiner não é derrubado).
-- **Métrica** `spbemestar_cache_total{cache, result}`: `hit`, `miss`, `error` e `bypass` por cache.
+- **Métrica** `relatasp_cache_total{cache, result}`: `hit`, `miss`, `error` e `bypass` por cache.
 - **Redis só de cache:** 64 MB, descartando o menos usado, sem gravar em disco. No servidor fica na rede interna e com senha (`REDIS_PASSWORD`, gerada pelo `init-env.sh`).
 
 ### Padrão Open311
@@ -371,7 +371,7 @@ Além das variáveis de banco e mensageria, o `.env` precisa de:
 |---|---|
 | `JWT_SECRET` | chave que assina os tokens, com no mínimo 32 bytes (`openssl rand -base64 48`) |
 | `REPORTER_HASH` | chave do HMAC que identifica o autor dos relatos, com no mínimo 32 bytes (`openssl rand -base64 48`); trocá-la faz os relatos antigos pararem de casar com os novos do mesmo cidadão |
-| `BREVO_API_KEY`, `MAIL_FROM` | chave da API do [Brevo](https://www.brevo.com) (Configurações › Chaves SMTP e API) e o remetente confirmado lá (Remetentes; sem domínio próprio, pode ser o seu e-mail). É por eles que sai o código de acesso; sem eles, ninguém entra. `MAIL_FROM_NAME` é opcional (padrão `SP Bem-Estar`) |
+| `BREVO_API_KEY`, `MAIL_FROM` | chave da API do [Brevo](https://www.brevo.com) (Configurações › Chaves SMTP e API) e o remetente confirmado lá (Remetentes; sem domínio próprio, pode ser o seu e-mail). É por eles que sai o código de acesso; sem eles, ninguém entra. `MAIL_FROM_NAME` é opcional (padrão `Relata SP`) |
 | `MAIL_LOG_CODES` | só no desenvolvimento: `true`, sem `BREVO_API_KEY`, escreve o código no log da API em vez de enviar. Nunca em produção: quem lê o log entraria na conta de qualquer pessoa |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | opcionais; o Redis do cache (padrão `127.0.0.1:6379`, sem senha, que é o do `docker compose up`; `127.0.0.1` e não `localhost` porque no Windows o `localhost` vai primeiro para o IPv6, onde o Docker não publica a porta). Sem ele a API funciona, só mais devagar nas rotas com cache |
 | `PRIVACY_CONTROLLER`, `PRIVACY_CONTACT` | órgão responsável pelos dados e e-mail (ou página `https://`) do encarregado, mostrados na [página de privacidade](#privacidade-lgpd) |
@@ -399,7 +399,7 @@ Para entrar, toque em **Entrar**, no alto do mapa, com qualquer e-mail: o códig
 
 > Na primeira subida com volumes novos, o PostgreSQL reinicia uma vez para instalar a extensão PostGIS. Se a aplicação falhar ao conectar, aguarde alguns segundos e execute novamente.
 
-> Se você já rodou o projeto quando ele usava MongoDB 8, o container do Mongo vai sair com `Wrong mongod version`: a 7.0 não abre dados gravados pela 8. Em desenvolvimento, apague só o volume das fotos com `docker volume rm spbemestar_mongodata` e suba de novo.
+> Se você já rodou o projeto quando ele usava MongoDB 8, o container do Mongo vai sair com `Wrong mongod version`: a 7.0 não abre dados gravados pela 8. Em desenvolvimento, apague só o volume das fotos com `docker volume rm relatasp_mongodata` e suba de novo.
 
 ### Importar bairros
 
@@ -627,7 +627,7 @@ LOG_FILE=logs/api.log ./mvnw spring-boot:run
 LOG_FILE=logs/worker.log java -jar classifier-worker/target/classifier-worker-0.0.1-SNAPSHOT.jar
 ```
 
-O Grafana abre direto no dashboard **SP Bem-Estar** (http://localhost:3000), com saúde da API e do worker, latência e erros, relatos e classificação, filas, segurança, JVM e os logs. A configuração fica em [`observability/`](observability) e é carregada na subida; o dashboard não é editável pela interface, para o arquivo continuar sendo a fonte.
+O Grafana abre direto no dashboard **Relata SP** (http://localhost:3000), com saúde da API e do worker, latência e erros, relatos e classificação, filas, segurança, JVM e os logs. A configuração fica em [`observability/`](observability) e é carregada na subida; o dashboard não é editável pela interface, para o arquivo continuar sendo a fonte.
 
 **traceId de ponta a ponta.** Toda resposta da API traz o header `X-Trace-Id`, e o mesmo id aparece em cada linha de log do pedido, segue pela outbox (a coluna `trace_parent` guarda o contexto, porque a publicação roda depois, num job) e pelo RabbitMQ (header W3C `traceparent`) até o worker e o resultado da classificação. Um erro inesperado responde 500 sem detalhes internos e com o código para o suporte:
 
@@ -637,7 +637,7 @@ O Grafana abre direto no dashboard **SP Bem-Estar** (http://localhost:3000), com
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
 ```
 
-Esse código vai no filtro **traceId** do painel de logs, ou direto no Loki: `{service_name="spbemestar-api"} |= "4bf92f35..."`.
+Esse código vai no filtro **traceId** do painel de logs, ou direto no Loki: `{service_name="relatasp-api"} |= "4bf92f35..."`.
 
 **Health.** Além de banco, RabbitMQ e MongoDB, o `/actuator/health` da API olha a outbox: se o evento pendente mais antigo passar de 5 minutos (`app.observability.outbox-lag-limit`), o status vira `DEGRADED`, que ainda responde 200 — a API atende, mas os relatos não chegam ao classificador. O worker carrega o modelo na subida e não fica de pé sem ele; o health mostra também a versão do modelo e quantas categorias ele tem, para conferir um deploy.
 
@@ -645,14 +645,14 @@ Esse código vai no filtro **traceId** do painel de logs, ou direto no Loki: `{s
 
 | Métrica | Tags | O que mostra |
 |---|---|---|
-| `spbemestar_reports_received_total` | `category` | relatos recebidos |
-| `spbemestar_reports_classified_total` | `status` | resultado da classificação (`AGREED`, `MISMATCH`, `LOW_CONFIDENCE`) |
-| `spbemestar_issues_open` | `status` | chamados em aberto |
-| `spbemestar_outbox_pending`, `spbemestar_outbox_oldest_age_seconds` | — | eventos esperando publicação e a idade do mais antigo |
-| `spbemestar_rabbitmq_dead_letters` | `queue` | mensagens paradas nas DLQs |
-| `spbemestar_auth_logins_total` | `result` | logins (`success`, `failure`) |
-| `spbemestar_reporters_events_total` | `event` | identidades de cidadão emitidas, renovadas e reutilizadas |
-| `spbemestar_ratelimit_rejected_total` | `rule` | requisições barradas pelo rate limit |
+| `relatasp_reports_received_total` | `category` | relatos recebidos |
+| `relatasp_reports_classified_total` | `status` | resultado da classificação (`AGREED`, `MISMATCH`, `LOW_CONFIDENCE`) |
+| `relatasp_issues_open` | `status` | chamados em aberto |
+| `relatasp_outbox_pending`, `relatasp_outbox_oldest_age_seconds` | — | eventos esperando publicação e a idade do mais antigo |
+| `relatasp_rabbitmq_dead_letters` | `queue` | mensagens paradas nas DLQs |
+| `relatasp_auth_logins_total` | `result` | logins (`success`, `failure`) |
+| `relatasp_reporters_events_total` | `event` | identidades de cidadão emitidas, renovadas e reutilizadas |
+| `relatasp_ratelimit_rejected_total` | `rule` | requisições barradas pelo rate limit |
 | `classifier_inference_seconds` | `model` | tempo de inferência (histograma) |
 | `classifier_confidence` | — | confiança das previsões, com faixas em 0,6, 0,8 e 0,9 |
 | `classifier_reports_total` | `outcome`, `label` | fotos classificadas ou enviadas à DLQ, com o motivo |
@@ -697,7 +697,7 @@ Nos demais testes o rate limit fica desligado (`src/test/resources/config/applic
 Organizado em camadas (MVC):
 
 ```
-src/main/java/com/br/spbemestar/
+src/main/java/com/br/relatasp/
 ├── controller/   # endpoints REST e Open311
 ├── listener/     # consumidores do RabbitMQ (resultado da classificação)
 ├── service/      # regras de aplicação: deduplicação, priorização, fotos (GridFS, remoção de EXIF)
@@ -736,7 +736,7 @@ O worker de classificação é um projeto Maven à parte, na mesma estrutura de 
 classifier-worker/
 ├── scripts/make_test_model.py   # gera os modelos ONNX usados nos testes
 ├── training/                    # notebook de treino no Google Colab
-└── src/main/java/com/br/spbemestar/classifier/
+└── src/main/java/com/br/relatasp/classifier/
     ├── listener/   # consumo de ReportCreated
     ├── service/    # pré-processamento, inferência (ONNX Runtime), leitura no GridFS, publicação
     ├── dto/        # mensagens trocadas com a API

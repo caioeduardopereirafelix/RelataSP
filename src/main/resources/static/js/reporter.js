@@ -65,7 +65,7 @@ async function obtainReporterToken(forceRenew) {
 
 export function reporterToken(forceRenew = false) {
     reporterRequest ??= (navigator.locks
-        ? navigator.locks.request('spbemestar-reporter', () => obtainReporterToken(forceRenew))
+        ? navigator.locks.request('relatasp-reporter', () => obtainReporterToken(forceRenew))
         : obtainReporterToken(forceRenew)
     ).finally(() => {
         reporterRequest = null;

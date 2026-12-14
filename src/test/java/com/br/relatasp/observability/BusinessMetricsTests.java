@@ -1,0 +1,83 @@
+package com.br.relatasp.observability;
+
+import com.br.relatasp.TestLogin;
+import com.br.relatasp.TestMailbox;
+import com.br.relatasp.TestPhotos;
+import com.br.relatasp.TestReporters;
+import com.br.relatasp.TestcontainersConfiguration;
+import com.br.relatasp.service.ClassificationService;
+import com.br.relatasp.service.ReportService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
+class BusinessMetricsTests {
+
+    @Autowired MockMvcTester mvc;
+    @Autowired TestMailbox mailbox;
+    @Autowired MeterRegistry meters;
+    @Autowired PrometheusMeterRegistry prometheus;
+    @Autowired ReportService reportService;
+    @Autowired ClassificationService classification;
+
+    @Test
+    void countsReportsAndTheirClassification() {
+        double created = count("relatasp.reports.received", "category", "SEWAGE");
+        double mismatches = count("relatasp.reports.classified", "status", "MISMATCH");
+
+        Long reportId = reportService.create(TestReporters.ID, "SEWAGE", -29.50, -49.50, TestPhotos.jpeg()).reportId();
+        classification.apply(reportId, "TRASH", 0.97);
+
+        assertThat(count("relatasp.reports.received", "category", "SEWAGE")).isEqualTo(created + 1);
+        assertThat(count("relatasp.reports.classified", "status", "MISMATCH")).isEqualTo(mismatches + 1);
+        assertThat(prometheus.scrape()).contains("relatasp_reports_received_total{category=\"SEWAGE\"}",
+                "relatasp_reports_classified_total{status=\"MISMATCH\"}");
+    }
+
+    @Test
+    void rareEventsAreExportedFromStartup() {
+        assertThat(prometheus.scrape()).contains(
+                "relatasp_reporters_events_total{event=\"refresh_reused\"}",
+                "relatasp_auth_logins_total{result=\"failure\"}",
+                "relatasp_reports_received_total{category=\"FLOODING\"}");
+    }
+
+    @Test
+    void countsLoginsWithoutLoggingTheEmail(CapturedOutput output) {
+        String email = TestReporters.email();
+        double failures = count("relatasp.auth.logins", "result", "failure");
+        double successes = count("relatasp.auth.logins", "result", "success");
+
+        assertThat(TestLogin.requestCode(mvc, email)).hasStatus(HttpStatus.ACCEPTED);
+        String code = mailbox.code(email);
+        String wrong = code.equals("000000") ? "111111" : "000000";
+        assertThat(TestLogin.verify(mvc, email, wrong)).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(TestLogin.verify(mvc, email, code)).hasStatusOk();
+
+        assertThat(count("relatasp.auth.logins", "result", "failure")).isEqualTo(failures + 1);
+        assertThat(count("relatasp.auth.logins", "result", "success")).isEqualTo(successes + 1);
+        assertThat(output.getOut()).contains("Código de acesso recusado").doesNotContain(email)
+                .doesNotContain(code);
+    }
+
+    private double count(String name, String tag, String value) {
+        Counter counter = meters.find(name).tag(tag, value).counter();
+        return counter == null ? 0 : counter.count();
+    }
+}

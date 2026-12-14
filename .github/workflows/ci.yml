@@ -130,10 +130,10 @@ jobs:
           API_IMAGE=api WORKER_IMAGE=worker docker compose -f deploy/docker-compose.yml \
             -f deploy/docker-compose.aws.yml config --quiet
       - name: Imagem da API
-        run: docker build -t spbemestar-api .
+        run: docker build -t relatasp-api .
       - name: Imagem do worker
-        run: docker build -f classifier-worker/Dockerfile -t spbemestar-worker .
+        run: docker build -f classifier-worker/Dockerfile -t relatasp-worker .
       - name: A API sobe como usuário sem privilégios e com UTF-8
         run: |
-          test "$(docker run --rm --entrypoint id spbemestar-api -u)" = 10001
-          test "$(docker run --rm --entrypoint printenv spbemestar-api LANG)" = C.UTF-8
+          test "$(docker run --rm --entrypoint id relatasp-api -u)" = 10001
+          test "$(docker run --rm --entrypoint printenv relatasp-api LANG)" = C.UTF-8

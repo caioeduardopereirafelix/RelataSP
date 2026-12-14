@@ -11,7 +11,7 @@ BREVO_URL=$(env_value BREVO_URL)
 BREVO_URL=${BREVO_URL:-https://api.brevo.com}
 MAIL_FROM=$(env_value MAIL_FROM)
 MAIL_FROM_NAME=$(env_value MAIL_FROM_NAME)
-MAIL_FROM_NAME=${MAIL_FROM_NAME:-SP Bem-Estar}
+MAIL_FROM_NAME=${MAIL_FROM_NAME:-Relata SP}
 HEALTH_URL=$(env_value MONITOR_HEALTH_URL)
 HEALTH_URL=${HEALTH_URL:-https://$DOMAIN/actuator/health}
 HEARTBEAT_URL=$(env_value MONITOR_HEARTBEAT_URL)
@@ -74,7 +74,7 @@ printf '%s' "$current" > .monitor-observed
 if [ "$current" = "$observed" ] && [ "$current" != "$notified" ]; then
     host=${DOMAIN:-$(hostname)}
     if [ -n "$current" ]; then
-        subject="[SP Bem-Estar] Problema em $host"
+        subject="[Relata SP] Problema em $host"
         text="O monitor encontrou, em duas verificações seguidas:
 
 $(printf '%s\n' "$current" | sed 's/^/- /')
@@ -84,7 +84,7 @@ Para investigar no servidor:
 
 Você recebe outro e-mail quando tudo voltar ao normal."
     else
-        subject="[SP Bem-Estar] $host voltou ao normal"
+        subject="[Relata SP] $host voltou ao normal"
         text="A API responde UP, todos os containers estão rodando e o disco está abaixo de ${DISK_LIMIT}%."
     fi
     send "$subject" "$text" && printf '%s' "$current" > .monitor-notified

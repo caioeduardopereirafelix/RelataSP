@@ -39,7 +39,7 @@ window.addEventListener('beforeinstallprompt', (event) => {
 window.addEventListener('appinstalled', () => {
     installPrompt = null;
     renderInstall();
-    showToast('App instalado: o SP Bem-Estar está na sua tela de início.');
+    showToast('App instalado: o Relata SP está na sua tela de início.');
 });
 
 document.getElementById('install-button').addEventListener('click', async () => {

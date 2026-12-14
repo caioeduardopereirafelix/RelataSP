@@ -6,7 +6,7 @@ rule_files:
   - /etc/prometheus/alerts.yml
 
 scrape_configs:
-  - job_name: spbemestar-api
+  - job_name: relatasp-api
     metrics_path: /actuator/prometheus
     basic_auth: &metrics-auth
       username_file: /run/secrets/metrics_user
