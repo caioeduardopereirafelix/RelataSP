@@ -2,7 +2,7 @@ spring:
   config:
     import: optional:file:.env[.properties],optional:file:../.env[.properties]
   application:
-    name: spbemestar-classifier
+    name: relatasp-classifier
 
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}

@@ -2,7 +2,7 @@ spring:
   config:
     import: optional:file:.env[.properties]
   application:
-    name: spbemestar-api
+    name: relatasp-api
 
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
@@ -110,7 +110,7 @@ app:
   mail:
     brevo-api-key: ${BREVO_API_KEY:}
     from: ${MAIL_FROM:}
-    from-name: ${MAIL_FROM_NAME:SP Bem-Estar}
+    from-name: ${MAIL_FROM_NAME:Relata SP}
     log-codes: ${MAIL_LOG_CODES:false}
   metrics:
     username: ${METRICS_USER:}

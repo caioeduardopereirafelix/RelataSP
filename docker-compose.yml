@@ -1,4 +1,4 @@
-name: spbemestar
+name: relatasp
 
 services:
   postgres:
@@ -61,7 +61,7 @@ services:
     build:
       context: .
       dockerfile: classifier-worker/Dockerfile
-    image: spbemestar-worker
+    image: relatasp-worker
     env_file:
       - path: .env
         required: false
@@ -132,7 +132,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/spbemestar.json
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/relatasp.json
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro

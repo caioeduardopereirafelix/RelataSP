@@ -1,4 +1,4 @@
-const CACHE = 'spbemestar-offline-v3';
+const CACHE = 'relatasp-offline-v4';
 const OFFLINE_FILES = ['/offline.html', '/map.css', '/icons/icon-192.png', '/icons/favicon-32.png',
     '/fonts/atkinson-400.woff2', '/fonts/atkinson-700.woff2'];
 

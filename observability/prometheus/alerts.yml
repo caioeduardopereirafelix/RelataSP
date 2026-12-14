@@ -2,7 +2,7 @@ groups:
   - name: disponibilidade
     rules:
       - alert: ApiFora
-        expr: up{job="spbemestar-api"} == 0
+        expr: up{job="relatasp-api"} == 0
         for: 1m
         labels:
           severity: critical
@@ -21,8 +21,8 @@ groups:
 
       - alert: ErrosNaApi
         expr: |
-          sum(rate(http_server_requests_seconds_count{job="spbemestar-api", status=~"5.."}[5m]))
-            / sum(rate(http_server_requests_seconds_count{job="spbemestar-api"}[5m])) > 0.05
+          sum(rate(http_server_requests_seconds_count{job="relatasp-api", status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="relatasp-api"}[5m])) > 0.05
         for: 5m
         labels:
           severity: warning
@@ -32,7 +32,7 @@ groups:
 
       - alert: ApiLenta
         expr: |
-          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="spbemestar-api", uri!~"/actuator.*"}[5m]))) > 1
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="relatasp-api", uri!~"/actuator.*"}[5m]))) > 1
         for: 10m
         labels:
           severity: warning
@@ -43,7 +43,7 @@ groups:
   - name: filas
     rules:
       - alert: OutboxParada
-        expr: spbemestar_outbox_oldest_age_seconds > 300
+        expr: relatasp_outbox_oldest_age_seconds > 300
         for: 5m
         labels:
           severity: critical
@@ -52,7 +52,7 @@ groups:
           description: "O evento pendente mais antigo tem {{ $value | humanizeDuration }}. Confira a conexão com o RabbitMQ."
 
       - alert: MensagensNaDlq
-        expr: spbemestar_rabbitmq_dead_letters > 0
+        expr: relatasp_rabbitmq_dead_letters > 0
         for: 15m
         labels:
           severity: warning
@@ -84,7 +84,7 @@ groups:
   - name: seguranca
     rules:
       - alert: ForcaBrutaNoLogin
-        expr: sum(rate(spbemestar_auth_logins_total{result="failure"}[5m])) * 60 > 10
+        expr: sum(rate(relatasp_auth_logins_total{result="failure"}[5m])) * 60 > 10
         for: 5m
         labels:
           severity: warning
@@ -93,7 +93,7 @@ groups:
           description: "Taxa de {{ $value | humanize }} por minuto. O rate limit barra cada IP, mas não um ataque distribuído."
 
       - alert: RefreshTokenReutilizado
-        expr: sum(increase(spbemestar_reporters_events_total{event="refresh_reused"}[15m])) > 0
+        expr: sum(increase(relatasp_reporters_events_total{event="refresh_reused"}[15m])) > 0
         labels:
           severity: warning
         annotations:

@@ -1,0 +1,55 @@
+package com.br.relatasp.controller;
+
+import com.br.relatasp.TestcontainersConfiguration;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class NotFoundPageTests {
+
+    static final String BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+    @Autowired MockMvcTester mvc;
+
+    @Test
+    void aMissingPageShowsTheNotFoundPageInTheBrowser() {
+        for (String path : new String[]{"/pagina-que-nao-existe", "/a/b/c", "/relatos.html"}) {
+            assertThat(mvc.get().uri(path).header(HttpHeaders.ACCEPT, BROWSER).exchange())
+                    .hasStatus(HttpStatus.NOT_FOUND)
+                    .hasContentTypeCompatibleWith(MediaType.TEXT_HTML)
+                    .bodyText().contains("Página não encontrada").contains("href=\"/\"")
+                    .doesNotContain("Entre com o seu e-mail");
+        }
+    }
+
+    @Test
+    void theApiKeepsAnsweringWithJson() {
+        assertThat(mvc.get().uri("/api/v1/rota-que-nao-existe").header(HttpHeaders.ACCEPT, BROWSER).exchange())
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(mvc.get().uri("/pagina-que-nao-existe").header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .exchange())
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+    }
+
+    @Test
+    void openingUnknownPagesDoesNotOpenProtectedRoutes() {
+        assertThat(mvc.get().uri("/actuator/env").header(HttpHeaders.ACCEPT, BROWSER).exchange())
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(mvc.post().uri("/pagina-que-nao-existe").exchange()).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(mvc.get().uri("/ceo.html").header(HttpHeaders.ACCEPT, BROWSER).exchange())
+                .hasStatus(HttpStatus.NOT_FOUND);
+    }
+}
