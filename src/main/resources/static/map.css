@@ -1247,6 +1247,10 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
     border-radius: 10px;
 }
 
+.map-brand {
+    display: none;
+}
+
 .fab-locate {
     left: 16px;
     bottom: calc(var(--sheet-height, 0px) + 16px);
@@ -1720,7 +1724,7 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
     }
 
     .leaflet-control-attribution {
-        max-width: calc(100vw - 104px);
+        max-width: calc(100vw - 132px);
         font-size: 10px;
         line-height: 1.4;
     }
@@ -1735,6 +1739,28 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
 
     .brand {
         display: none;
+    }
+
+    .map-brand {
+        position: fixed;
+        z-index: 1001;
+        top: calc(env(safe-area-inset-top) + 12px);
+        left: 12px;
+        display: block;
+        padding: 5px 10px 6px;
+        border-radius: 4px;
+        background: var(--plate);
+        color: var(--plate-ink);
+        box-shadow: inset 0 0 0 2px var(--plate), inset 0 0 0 3.5px rgba(255, 255, 255, 0.85), var(--shadow);
+        font-weight: 700;
+        font-size: 15px;
+        line-height: 1.15;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+
+    body[data-sheet="full"] .map-brand {
+        visibility: hidden;
     }
 
     .panel-head {
