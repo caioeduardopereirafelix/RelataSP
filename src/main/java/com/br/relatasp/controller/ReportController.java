@@ -6,6 +6,7 @@ import com.br.relatasp.dto.CreateReportRequest;
 import com.br.relatasp.dto.ReportResponse;
 import com.br.relatasp.exception.InvalidPhotoException;
 import com.br.relatasp.service.CitizenAccountService;
+import com.br.relatasp.service.ReportQuotaService;
 import com.br.relatasp.service.ReportService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
@@ -32,6 +33,7 @@ public class ReportController {
 
     private final ReportService reportService;
     private final CitizenAccountService citizens;
+    private final ReportQuotaService quota;
 
     @SecurityRequirement(name = OpenApiConfig.REPORTER)
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -41,6 +43,7 @@ public class ReportController {
                                  @Valid @ModelAttribute CreateReportRequest request,
                                  @ReporterId UUID reporterId) throws IOException {
         citizens.requireAccount(reporterId);
+        quota.check(reporterId);
         if (photo.isEmpty()) {
             throw new InvalidPhotoException("A foto é obrigatória");
         }
