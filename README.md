@@ -2,7 +2,7 @@
 
 **Avise quem vem depois.** Viu um buraco, um alagamento ou um poste apagado em São Paulo? Tire uma foto e pronto: o problema aparece no mapa, e quem vai passar por ali fica sabendo antes mesmo de chegar. Quanto mais gente confirma, mais visível ele fica.
 
-**[Abrir o Relata SP](https://34-233-28-93.sslip.io)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Como rodar](#como-rodar)
+**[Abrir o Relata SP](https://relatasp.com.br)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Como rodar](#como-rodar)
 
 [![CI](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
@@ -586,7 +586,7 @@ GitHub Actions ──OIDC──▶ ECR (imagens)          celular ──HTTPS─
 |---|---|
 | VPC própria, sub-rede pública e Security Group | Só as portas 80 e 443 ficam abertas. Não há SSH: o acesso ao servidor é pelo SSM Session Manager. |
 | EC2 t3.small (2 vCPU, 2 GB) com 2 GB de swap | Roda o mesmo `deploy/docker-compose.yml` da VPS, com o [`docker-compose.aws.yml`](deploy/docker-compose.aws.yml) por cima: as imagens vêm do ECR, e cada container tem um limite de memória para caber em 2 GB. CPU em modo `standard`, para não haver cobrança extra por crédito de CPU. |
-| Elastic IP + `sslip.io` | Endereço fixo e um domínio gratuito (`1-2-3-4.sslip.io` aponta para `1.2.3.4`). O Caddy tira o certificado HTTPS sozinho. Para usar um domínio seu, preencha `domain` no `terraform.tfvars`. |
+| Elastic IP + `sslip.io` | Endereço fixo e um domínio gratuito (`1-2-3-4.sslip.io` aponta para `1.2.3.4`). O Caddy tira o certificado HTTPS sozinho. Para usar um domínio seu, aponte um registro `A` (e o `www`) para o IP, espere o DNS responder e grave `/spbemestar/DOMAIN` no Parameter Store; o próximo deploy troca o endereço e o `www` passa a redirecionar para o domínio. |
 | ECR | Uma imagem da API e uma do worker por commit. Guarda as 5 mais recentes e analisa as vulnerabilidades no envio. |
 | S3 | O backup criptografado do restic (`restic/`) e o modelo do classificador (`models/`). Bloqueado para acesso público. |
 | IAM | A EC2 lê o ECR, o bucket e os segredos do Parameter Store pela própria função, sem chave guardada no servidor. O GitHub Actions entra por OIDC, só a partir da branch `main`, e só consegue enviar imagens e rodar o deploy nessa instância. |
