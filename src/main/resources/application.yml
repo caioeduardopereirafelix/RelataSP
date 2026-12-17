@@ -98,6 +98,8 @@ springdoc:
     enabled: ${API_DOCS_ENABLED:true}
 
 app:
+  reports:
+    daily-limit: ${REPORTS_DAILY_LIMIT:3}
   privacy:
     controller: ${PRIVACY_CONTROLLER:}
     contact: ${PRIVACY_CONTACT:}

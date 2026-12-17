@@ -7,11 +7,14 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 
 public interface ReportRepository extends JpaRepository<Report, Long> {
 
     List<Report> findByIssueIdOrderByCreatedAt(Long issueId);
+
+    long countByReporterHashAndCreatedAtGreaterThanEqual(String reporterHash, Instant since);
 
     @Query(value = """
             SELECT count(DISTINCT coalesce(reporter_hash, 'relato-' || id)) FROM report
