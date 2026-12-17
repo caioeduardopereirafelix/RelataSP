@@ -1,6 +1,6 @@
 # Relata SP
 
-Viu um buraco, lixo na calçada ou um poste apagado em São Paulo? Tire uma foto: o problema aparece no mapa da cidade, relatos do mesmo lugar viram um único chamado e os dados saem abertos para a prefeitura.
+**Avise quem vem depois.** Viu um buraco, um alagamento ou um poste apagado em São Paulo? Tire uma foto e pronto: o problema aparece no mapa, e quem vai passar por ali fica sabendo antes mesmo de chegar. Quanto mais gente confirma, mais visível ele fica.
 
 **[Abrir o Relata SP](https://34-233-28-93.sslip.io)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Como rodar](#como-rodar)
 
