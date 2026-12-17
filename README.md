@@ -1,8 +1,8 @@
-# Relata SP — Zeladoria Urbana Colaborativa
+# Relata SP
 
-API para o cidadão reportar problemas urbanos — buracos, lixo descartado irregularmente, postes apagados, calçadas sem acessibilidade — com **deduplicação geoespacial**, **indicadores por bairro** e **dados abertos no padrão Open311**.
+Viu um buraco, lixo na calçada ou um poste apagado em São Paulo? Tire uma foto: o problema aparece no mapa da cidade, relatos do mesmo lugar viram um único chamado e os dados saem abertos para a prefeitura.
 
-> O cidadão fotografa o problema → a API registra a localização → relatos do mesmo ponto são agrupados em um único chamado → tudo aparece em um mapa com indicadores por bairro.
+**[Abrir o Relata SP](https://34-233-28-93.sslip.io)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Como rodar](#como-rodar)
 
 [![CI](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
@@ -10,6 +10,24 @@ API para o cidadão reportar problemas urbanos — buracos, lixo descartado irre
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-blue)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-ff6600)
 ![MongoDB](https://img.shields.io/badge/MongoDB-GridFS-47A248)
+![Redis](https://img.shields.io/badge/Redis-cache-DC382D)
+![ONNX](https://img.shields.io/badge/ONNX-Runtime-005CED)
+![AWS](https://img.shields.io/badge/AWS-Terraform-7B42BC)
+
+<p align="center">
+  <img src="docs/img/mapa-computador.jpg" alt="Mapa do Relata SP no computador, com o painel de relatar à esquerda" width="68%">
+  &nbsp;
+  <img src="docs/img/mapa-celular.jpg" alt="Mapa do Relata SP no celular, com a gaveta de relatar embaixo" width="22%">
+</p>
+
+## Destaques
+
+- **No ar de verdade.** Roda na AWS com HTTPS, descrita em Terraform, com deploy contínuo a cada merge (GitHub Actions com OIDC, sem chave guardada), backup diário no S3, alarmes e alerta de custo.
+- **Um problema, um chamado.** Relatos do mesmo ponto e categoria são agrupados com PostGIS, sem duplicar o chamado mesmo com envios simultâneos.
+- **Assíncrono e confiável.** Outbox transacional e RabbitMQ com DLQ: a API nunca espera a classificação e nenhum evento se perde.
+- **IA com custo sob controle.** Um modelo próprio de visão (YOLO exportado em ONNX, rodando em Java) confere cada foto; o Claude só entra nos casos difíceis, e cada pessoa envia até 3 relatos por dia.
+- **Pronto para produção.** Rate limit no Redis, métricas, logs e traceId de ponta a ponta (Prometheus, Grafana, Loki), testes com Testcontainers e CI.
+- **Feito para quem usa.** Login sem senha por código no e-mail, LGPD, fonte para baixa visão, app instalável e dados abertos no padrão Open311.
 
 ---
 
@@ -43,29 +61,25 @@ Este projeto ataca três pontos:
 
 ## Funcionalidades
 
-O mapa foi pensado primeiro para o celular: abre em tela cheia, já centralizado em você (uma seta que acompanha a posição em tempo real e gira com o rumo ou com a bússola do aparelho), com uma gaveta embaixo, onde ficam o botão de relatar e os filtros (no computador, um painel à esquerda). O tema segue o do aparelho: claro, com o estilo Positron do [OpenFreeMap](https://openfreemap.org), ou escuro, com o Fiord, ambos com dados do OpenStreetMap e desenhados pelo MapLibre dentro do Leaflet; sem WebGL, ficam os tiles do OpenStreetMap. O relato é um passo a passo de três etapas (local, tipo com ícones, foto com prévia). A fonte é a [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/), desenhada para ser lida por qualquer pessoa, inclusive com baixa visão, e servida pela própria API (licença OFL em `static/fonts`).
+O mapa foi pensado primeiro para o celular: abre em tela cheia, centralizado em você, com uma gaveta embaixo para relatar e filtrar (no computador, um painel à esquerda). O tema segue o do aparelho, claro ou escuro, e a fonte é a [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/), feita para quem tem baixa visão.
 
 **Cidadão**
-- Entrar com o e-mail, sem senha: chega um código de 6 números (pelo [Brevo](https://www.brevo.com)), e a sessão fica no aparelho por até 90 dias. Relatar exige entrar; ver o mapa, não. Os relatos aparecem em "Meus relatos" em qualquer aparelho em que a pessoa entrar
-- Reportar um problema com foto, localização e categoria. Antes do relato, um pop-up explica para que serve a localização e leva ao pedido de permissão do aparelho; com a permissão, o ponto vem do GPS, e sem ela o ponto é escolhido no mapa. O marcador pode ser arrastado para corrigir
-- Ver no mapa onde a pessoa está, em tempo real: o mapa segue a seta até ela arrastá-lo, e o botão de centralizar volta a seguir. Com o GPS impreciso, aparece o círculo de precisão. Se a posição vier aproximada (mais de 100 m, como num computador sem GPS), o app convida a pessoa a tocar no mapa onde ela está
-- Visualizar no mapa os problemas relatados, filtrando por categoria, e quantas pessoas viram cada um
-- **Buscar endereço:** um campo "Buscar rua, bairro ou lugar" leva o mapa até o local. A API consulta o [Nominatim](https://nominatim.org) (OpenStreetMap) só dentro de São Paulo, guarda as respostas por 7 dias no Redis e respeita o limite de uma consulta por segundo do serviço público; o navegador não fala com o Nominatim, então o IP de quem busca não sai do servidor
-- **Primeiro uso guiado:** na primeira visita, três telas explicam como relatar, o "Ainda está lá?" e por que o app pede a localização. O pedido de localização do navegador só aparece depois delas
-- **"Ainda está lá?":** no detalhe do chamado, quem está logado diz se o problema continua ou se já foi consertado. Cada pessoa tem um voto por chamado e pode mudá-lo. Quem diz "ainda está lá" entra na contagem de pessoas que viram o problema ("7 pessoas viram este problema: 5 relataram com foto, 2 confirmaram"), sem contar duas vezes quem também relatou, e essa contagem sobe a prioridade. Com 3 confirmações de conserto (`app.community.fixed-confirmations`), e mais confirmações de conserto do que de "ainda está lá", o chamado vira `RESOLVED`, sai do mapa e aparece como fechado no Open311; um relato novo no mesmo ponto abre outro chamado
-- **Meus relatos:** ver os relatos enviados com a conta, em qualquer aparelho
-- **Foto recusada com o tipo certo sugerido:** antes de aceitar o relato, a API pergunta ao classificador o que ele vê na foto. Se ele vir, com confiança de 80% ou mais, outro tipo de problema, o envio volta com a sugestão ("A foto parece ser de lixo ou entulho, e não de buraco na rua"), e a pessoa envia com o tipo sugerido, troca a foto ou envia assim mesmo. Se ele não vir problema de rua nenhum, pede outra foto. Com o worker fora do ar, ou sem `CLASSIFIER_URL`, o relato é aceito como antes
-- **Conferência da foto na hora:** logo depois do envio, o app espera alguns segundos pelo classificador e diz se a foto confere com o tipo escolhido, se parece ser de outro tipo ou se não mostra um problema de rua. Sem resposta do classificador, o resultado aparece depois em "Meus relatos"
-- **Instalar como app (PWA):** ícone na tela de início e tela cheia. Em **Mais › Instalar o app**, o Android e o computador mostram o botão do navegador; o iPhone mostra o passo a passo pelo Compartilhar do Safari. Segurar o ícone mostra os atalhos "Relatar um problema" e "Meus relatos". Sem internet, o app abre uma tela que explica o que houve, em vez do erro do navegador
-- Ranking dos distritos com mais problemas em aberto, com o mapa colorido por distrito
-- Termos de uso (`/termos.html`) e política de privacidade (`/privacidade.html`), com o responsável e o contato do encarregado vindos da configuração
+- **Relatar com foto** em três passos: local, tipo e foto. O ponto vem do GPS ou de um toque no mapa, e o marcador pode ser arrastado.
+- **Entrar sem senha:** chega um código de 6 números no e-mail (pelo [Brevo](https://www.brevo.com)) e a sessão dura até 90 dias. Ver o mapa não exige conta; relatar, sim.
+- **Até 3 relatos por dia** por pessoa, contados pelo dia de São Paulo (`REPORTS_DAILY_LIMIT`). O bloqueio vem antes da análise da foto, então não gera custo.
+- **Localização honesta:** no celular, uma seta segue você em tempo real. No computador, que se localiza pela rede, uma posição com erro acima de 1 km ou fora de São Paulo não vira ponto no mapa: o app explica e pede para buscar a rua ou tocar no mapa.
+- **Foto conferida na hora:** se o classificador vê outro tipo de problema na foto, sugere o tipo certo antes de aceitar; se não vê problema de rua nenhum, pede outra foto.
+- **Buscar endereço** só dentro de São Paulo, pelo [Nominatim](https://nominatim.org) via API, com cache de 7 dias e sem expor o IP de quem busca.
+- **"Ainda está lá?":** quem está logado confirma se o problema continua ou foi consertado. Com 3 confirmações de conserto, o chamado fecha.
+- **Meus relatos** em qualquer aparelho, **ranking dos distritos** com mais problemas em aberto e **app instalável** (PWA), com atalhos e tela própria sem internet.
+- **Primeiro uso guiado** e páginas de [termos](src/main/resources/static/termos.html) e [privacidade](src/main/resources/static/privacidade.html).
 
 **Plataforma**
-- Classificação automática da foto por modelo de visão computacional (assíncrona)
-- Remoção de metadados EXIF e anonimização do autor (LGPD)
+- Classificação da foto por visão computacional, assíncrona, com o Claude como segunda opinião
+- Remoção de metadados EXIF e autor guardado só como HMAC (LGPD)
 - Dados abertos no padrão Open311 GeoReport v2
 - Rate limit por IP contra spam e força bruta no login
-- Métricas expostas para Prometheus
+- Métricas para Prometheus, logs em JSON e traceId de ponta a ponta
 
 ## Arquitetura
 
@@ -74,10 +88,12 @@ flowchart LR
     U[Cidadão / Mapa web] -->|REST| API[Spring Boot API]
     API -->|domínio + geo| PG[(PostgreSQL + PostGIS)]
     API -->|fotos| MG[(MongoDB GridFS)]
+    API -->|cache + rate limit| RD[(Redis)]
     API -->|outbox| PG
     PUB[Outbox Publisher] -->|lê eventos| PG
     PUB -->|publica| MQ[[RabbitMQ]]
-    MQ --> W[Worker Java + YOLO/ONNX]
+    MQ --> W[Worker Java + ONNX]
+    W -.->|casos difíceis| AI[Claude]
     W -->|resultado| MQ
     MQ -->|listener| API
     GOV[Outros sistemas] -->|Open311| API
@@ -757,7 +773,10 @@ As regras que protegem a consistência de uma entidade ficam nela mesma — por 
 | Migrations | Flyway |
 | Armazenamento de fotos | MongoDB 7 (GridFS) — a 8.x não sobe em kernels Linux 6.19 a 7.0.13 ([SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)) |
 | Mensageria | RabbitMQ 4 |
-| Classificação | YOLO de classificação exportado em ONNX, executado em Java com ONNX Runtime (worker separado) |
+| Classificação | YOLO de classificação treinado no Colab, exportado em ONNX e executado em Java com ONNX Runtime (worker separado); Claude da Anthropic nos casos de baixa confiança |
+| Cache e rate limit | Redis 8 |
+| Front-end | HTML, CSS e JavaScript sem framework, Leaflet + MapLibre, PWA |
+| E-mail | Brevo (API transacional) |
 | Documentação | springdoc-openapi |
 | Observabilidade | Micrometer, OpenTelemetry (traceId), Prometheus, Grafana, Loki e Alloy |
 | Nuvem | AWS (EC2, ECR, S3, IAM com OIDC, SSM, CloudWatch, Budgets) com Terraform |
@@ -782,7 +801,7 @@ As regras que protegem a consistência de uma entidade ficam nela mesma — por 
 - [x] Outbox + RabbitMQ com DLQ
 - [x] Worker de classificação (Java + ONNX Runtime)
 - [x] Notebook de treino do modelo YOLO de classificação (Colab)
-- [ ] Modelo treinado com fotos reais
+- [x] Modelo treinado com fotos reais
 - [ ] Job de merge de duplicatas
 - [x] Rate limit por IP
 - [x] Remoção de EXIF
@@ -794,4 +813,6 @@ As regras que protegem a consistência de uma entidade ficam nela mesma — por 
 - [x] Observabilidade: métricas de negócio, logs em JSON, traceId de ponta a ponta, dashboard e alertas
 - [x] Deploy em VPS com Caddy (HTTPS automático), backups e segredos gerados
 - [x] Infraestrutura na AWS com Terraform e deploy contínuo pelo GitHub Actions (OIDC + SSM)
-- [ ] Demo pública no ar
+- [x] Demo pública no ar
+- [x] Limite de relatos por pessoa por dia
+- [ ] Domínio próprio
