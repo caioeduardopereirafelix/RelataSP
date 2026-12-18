@@ -27,7 +27,7 @@
 - **Assíncrono e confiável.** Outbox transacional e RabbitMQ com DLQ: a API nunca espera a classificação e nenhum evento se perde.
 - **IA com custo sob controle.** Um modelo próprio de visão (YOLO exportado em ONNX, rodando em Java) confere cada foto; o Claude só entra nos casos difíceis, e cada pessoa envia até 3 relatos por dia.
 - **Pronto para produção.** Rate limit no Redis, métricas, logs e traceId de ponta a ponta (Prometheus, Grafana, Loki), testes com Testcontainers e CI.
-- **Feito para quem usa.** Login sem senha por código no e-mail, LGPD, fonte para baixa visão, app instalável e dados abertos no padrão Open311.
+- **Feito para quem usa.** Login sem senha por código no e-mail, LGPD, fonte para baixa visão, tema claro e escuro e app instalável no celular.
 
 ---
 
@@ -51,13 +51,13 @@
 
 ## O problema
 
-Canais de zeladoria costumam receber o mesmo problema dezenas de vezes, sem localização precisa e sem nenhuma visão consolidada. Um mapa público e colaborativo mostra a todos o que já foi relatado e onde os problemas se concentram.
+Quem passa por um buraco, um alagamento ou um poste apagado só descobre o problema quando já está em cima dele. Quem viu antes não tem onde avisar os outros de um jeito rápido e fácil de achar.
 
-Este projeto ataca três pontos:
+O Relata SP resolve isso com três ideias:
 
-1. **Duplicidade** — vários relatos do mesmo buraco viram **um único chamado**, com contador de relatos.
-2. **Priorização** — chamados são ordenados por severidade, número de pessoas e tempo no mapa, e o mapa mostra os distritos com mais problemas em aberto.
-3. **Integração** — os dados saem no padrão aberto **Open311**, consumível por sistemas de prefeituras.
+1. **Avisar em segundos** — uma foto e a localização bastam; o problema aparece no mapa para todo mundo.
+2. **Um problema, um ponto no mapa** — vários relatos do mesmo buraco viram **um único chamado**, com contador de quantas pessoas confirmaram.
+3. **O mais importante em destaque** — chamados são ordenados por severidade, número de pessoas e tempo no mapa, e o mapa mostra os distritos com mais problemas em aberto.
 
 ## Funcionalidades
 
@@ -815,4 +815,4 @@ As regras que protegem a consistência de uma entidade ficam nela mesma — por 
 - [x] Infraestrutura na AWS com Terraform e deploy contínuo pelo GitHub Actions (OIDC + SSM)
 - [x] Demo pública no ar
 - [x] Limite de relatos por pessoa por dia
-- [ ] Domínio próprio
+- [x] Domínio próprio
