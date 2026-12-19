@@ -1,4 +1,4 @@
-const CACHE = 'relatasp-offline-v4';
+const CACHE = 'relatasp-offline-v5';
 const OFFLINE_FILES = ['/offline.html', '/map.css', '/icons/icon-192.png', '/icons/favicon-32.png',
     '/fonts/atkinson-400.woff2', '/fonts/atkinson-700.woff2'];
 
