@@ -2,9 +2,9 @@
 
 **Avise quem vem depois.** Viu um buraco, um alagamento ou um poste apagado em São Paulo? Tire uma foto e pronto: o problema aparece no mapa, e quem vai passar por ali fica sabendo antes mesmo de chegar. Quanto mais gente confirma, mais visível ele fica.
 
-**[Abrir o Relata SP](https://relatasp.com.br)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Como rodar](#como-rodar)
+**[Abrir o Relata SP](https://relatasp.com.br)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Stack](#stack)
 
-[![CI](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml)
+[![CI](https://github.com/caioeduardopereirafelix/RelataSP/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/RelataSP/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-blue)
@@ -39,12 +39,11 @@
 - [Decisões técnicas](#decisões-técnicas)
 - [Modelo de dados](#modelo-de-dados)
 - [Endpoints](#endpoints)
-- [Como rodar](#como-rodar)
-- [Deploy em produção](#deploy-em-produção-vps)
-- [Deploy na AWS](#deploy-na-aws-plano-gratuito)
+- [Infraestrutura](#infraestrutura)
 - [Observabilidade](#observabilidade)
 - [Testes](#testes)
 - [Estrutura do projeto](#estrutura-do-projeto)
+- [Stack](#stack)
 - [Roadmap](#roadmap)
 
 ---
@@ -173,6 +172,27 @@ O modelo é um **YOLO de classificação** (uma resposta por foto, sem caixas): 
 - O pré-processamento repete o do treino: menor lado redimensionado para 224, recorte central, RGB em 0..1, layout CHW.
 - O resultado só é publicado com o **ack do broker**; o id da mensagem de resultado deriva do id do evento de origem, então uma reentrega gera a mesma mensagem, e a API aplica só o primeiro resultado de cada relato.
 - Foto inexistente ou ilegível e mensagem malformada vão direto para a **DLQ**; falhas transitórias são tentadas de novo (3 vezes, com backoff).
+
+### Cascata de IA: modelo próprio primeiro, Claude nos casos difíceis
+
+O modelo próprio (YOLO de classificação, treinado no [notebook do Colab](classifier-worker/training/README.md) e executado em ONNX) é rápido e de graça, mas só conhece o que viu no treino. Para os casos difíceis, o worker pergunta a um modelo de visão da Anthropic (Claude) qual categoria a foto mostra. O worker tem três modos:
+
+| Modo | O que acontece |
+|---|---|
+| `onnx` (padrão) | só o modelo local, como antes; nenhuma foto sai do servidor |
+| `cascade` | o ONNX classifica primeiro; com confiança abaixo de 0,8, a IA decide (o modo usado em produção) |
+| `claude` | a IA decide todas as fotos; o ONNX fica de reserva |
+
+- **Papel restrito pelo system prompt.** As instruções vão no `system` da chamada e dizem que a IA só classifica a foto: não conversa nem executa outra tarefa. Qualquer texto que apareça na imagem (placa, papel, tela) é tratado como parte da cena, nunca como comando; se a foto tentar mudar esse comportamento, a resposta é `OTHER` com certeza baixa. A mensagem do usuário leva só a foto e o pedido de classificar.
+- **Resposta presa à lista de categorias.** O pedido usa saída estruturada com as categorias do próprio modelo ONNX (mais `OTHER`), então a IA não inventa categoria. Ela responde a certeza em palavras, e o worker traduz: alta = 0,95, media = 0,75, baixa = 0,5, para os limites de 0,6 e 0,8 valerem igual para as duas fontes.
+- **IA fora do ar não para nada.** Erro, recusa, resposta cortada ou demora acima de 20 s: vale a resposta do ONNX.
+- **Uma consulta por foto.** A API guarda o resultado da conferência feita no envio e só manda o relato para a fila quando ela não respondeu (worker fora, tempo esgotado ou a pessoa insistiu na categoria). Antes, toda foto passava duas vezes pelo classificador.
+- **Foto reduzida antes de sair:** no máximo 1280 px no lado maior, em JPEG, o que limita o custo por foto.
+- **Quem decidiu cada foto.** O worker devolve a origem junto com a categoria (`onnx`, `ai` ou `onnx_fallback`, quando a IA falhou), e a API grava em `report.classified_by`. O log do worker também diz, a cada foto: `Conferência no envio: POTHOLE (0,950) por ai`. Em "Meus relatos", o cidadão vê "Foto conferida pela IA" ou "pelo modelo do app".
+- **Custo e uso.** As métricas `classifier_decided_by_total{source}` (`onnx`, `ai`, `onnx_fallback`) e `classifier_ai_call_seconds{outcome}` mostram quantas fotos foram para a IA e quanto ela demorou.
+- **Privacidade.** As fotos que vão para a IA saem do servidor para a Anthropic, o que está descrito na [página de privacidade](#privacidade-lgpd).
+
+Os nomes das categorias vão gravados dentro do próprio `.onnx` (metadado `names`), e o worker lê de lá: a ordem dos rótulos nunca fica desalinhada com as saídas do modelo.
 
 ### Persistência poliglota
 O domínio é relacional e geoespacial (PostgreSQL + PostGIS); os binários das fotos ficam no **MongoDB GridFS**. O acesso passa pela interface `PhotoStorage`, então migrar para S3 é uma nova implementação, sem tocar no domínio.
@@ -324,6 +344,8 @@ erDiagram
     }
 ```
 
+**Bairros:** os 96 distritos de São Paulo, com a população do Censo 2022, estão em [`data/sp-distritos.geojson`](data/sp-distritos.geojson). Os limites vêm do [GeoSampa](https://geosampa.prefeitura.sp.gov.br) e a população do [IBGE/SIDRA](https://sidra.ibge.gov.br/tabela/9923) (tabela 9923); o arquivo é gerado por [`scripts/build-sp-distritos.mjs`](scripts/build-sp-distritos.mjs), que cruza as duas fontes pelo nome do distrito. A importação reprojeta para WGS84, corrige geometrias inválidas e é idempotente.
+
 ### Categorias
 
 As categorias cobrem os incidentes mais frequentes da zeladoria de São Paulo (SP156 e Ouvidoria) que aparecem numa foto. O raio e a janela definem quando dois relatos são o mesmo problema; o peso entra no priority score.
@@ -367,211 +389,11 @@ As migrations ficam em `src/main/resources/db/migration` e são aplicadas pelo F
 | `GET` | `/open311/v2/requests.json?service_code=&status=&start_date=&end_date=&service_request_id=` | Chamados no padrão Open311 |
 | `GET` | `/open311/v2/requests/{id}.json` | Um chamado no padrão Open311 |
 
-Documentação interativa: `http://localhost:8080/swagger-ui.html`
+A documentação OpenAPI é gerada pelo springdoc; em produção o Swagger UI fica desligado.
 
-## Como rodar
+## Infraestrutura
 
-**Pré-requisitos:** Java 21 e Docker.
-
-```bash
-# 1. Sobe PostgreSQL/PostGIS, RabbitMQ, MongoDB, Redis e o worker de classificação
-docker compose up -d --build --wait
-
-# 2. Executa a aplicação
-./mvnw spring-boot:run
-```
-
-Além das variáveis de banco e mensageria, o `.env` precisa de:
-
-| Variável | Para quê |
-|---|---|
-| `JWT_SECRET` | chave que assina os tokens, com no mínimo 32 bytes (`openssl rand -base64 48`) |
-| `REPORTER_HASH` | chave do HMAC que identifica o autor dos relatos, com no mínimo 32 bytes (`openssl rand -base64 48`); trocá-la faz os relatos antigos pararem de casar com os novos do mesmo cidadão |
-| `BREVO_API_KEY`, `MAIL_FROM` | chave da API do [Brevo](https://www.brevo.com) (Configurações › Chaves SMTP e API) e o remetente confirmado lá (Remetentes; sem domínio próprio, pode ser o seu e-mail). É por eles que sai o código de acesso; sem eles, ninguém entra. `MAIL_FROM_NAME` é opcional (padrão `Relata SP`) |
-| `MAIL_LOG_CODES` | só no desenvolvimento: `true`, sem `BREVO_API_KEY`, escreve o código no log da API em vez de enviar. Nunca em produção: quem lê o log entraria na conta de qualquer pessoa |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | opcionais; o Redis do cache (padrão `127.0.0.1:6379`, sem senha, que é o do `docker compose up`; `127.0.0.1` e não `localhost` porque no Windows o `localhost` vai primeiro para o IPv6, onde o Docker não publica a porta). Sem ele a API funciona, só mais devagar nas rotas com cache |
-| `PRIVACY_CONTROLLER`, `PRIVACY_CONTACT` | órgão responsável pelos dados e e-mail (ou página `https://`) do encarregado, mostrados na [página de privacidade](#privacidade-lgpd) |
-| `REPORTS_DAILY_LIMIT` | opcional; quantos relatos cada pessoa envia por dia, contados pelo dia de São Paulo (padrão `3`; `0` tira o limite). Passou disso, a API responde `429` com `Retry-After` até a meia-noite |
-| `RATE_LIMIT_ENABLED` | opcional; `false` desliga o [rate limit por IP](#rate-limit-por-ip) (padrão `true`) |
-| `METRICS_USER`, `METRICS_PASSWORD` | usuário e senha que o Prometheus usa no `/actuator/prometheus`; sem eles, as métricas ficam fechadas |
-| `API_DOCS_ENABLED` | opcional; `false` desliga o Swagger UI e o `/v3/api-docs` (padrão `true`) |
-| `LOG_FILE` | opcional; grava também um arquivo de log em JSON (ex.: `logs/api.log`), que o [Alloy](#observabilidade) envia ao Loki |
-| `LOGGING_STRUCTURED_FORMAT_CONSOLE` | opcional; `ecs` troca o console por JSON, para quem coleta o stdout (Docker, Kubernetes) |
-| `TRACING_SAMPLING_PROBABILITY` | opcional; fração dos traces exportados (padrão `1.0`); só pesa se o exportador OTLP estiver ligado |
-| `MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT` | opcional; envia os spans para um coletor OTLP (Tempo, Jaeger), ex.: `http://localhost:4318/v1/traces` |
-| `GRAFANA_ADMIN_PASSWORD` | opcional; senha do `admin` do Grafana (padrão `admin`, que ele pede para trocar no primeiro login) |
-
-Para entrar, toque em **Entrar**, no alto do mapa, com qualquer e-mail: o código chega no e-mail (ou no log, com `MAIL_LOG_CODES=true`). No Swagger UI, faça `POST /api/v1/auth/code` e `POST /api/v1/auth/verify` e cole o `accessToken` em **Authorize**.
-
-| Serviço | Endereço |
-|---|---|
-| Mapa | http://localhost:8080 |
-| API | http://localhost:8080/api/v1 |
-| Swagger UI | http://localhost:8080/swagger-ui.html |
-| Health | http://localhost:8080/actuator/health |
-| Métricas | http://localhost:8080/actuator/prometheus (usuário e senha do Prometheus) |
-| Painel RabbitMQ | http://localhost:15672 (usuário e senha do `.env`) |
-| Grafana | http://localhost:3000 (com o perfil [`observability`](#observabilidade)) |
-| Prometheus | http://localhost:9090 (com o perfil `observability`) |
-
-> Na primeira subida com volumes novos, o PostgreSQL reinicia uma vez para instalar a extensão PostGIS. Se a aplicação falhar ao conectar, aguarde alguns segundos e execute novamente.
-
-> Se você já rodou o projeto quando ele usava MongoDB 8, o container do Mongo vai sair com `Wrong mongod version`: a 7.0 não abre dados gravados pela 8. Em desenvolvimento, apague só o volume das fotos com `docker volume rm relatasp_mongodata` e suba de novo.
-
-### Importar bairros
-
-Os limites de bairros são importados de um arquivo **GeoJSON** (`FeatureCollection` com `Polygon` ou `MultiPolygon`). A importação reprojeta para WGS84, corrige geometrias inválidas, atualiza bairros já existentes e associa ao bairro os chamados já registrados.
-
-O repositório já inclui os **96 distritos de São Paulo** com a população do Censo 2022 em [`data/sp-distritos.geojson`](data/sp-distritos.geojson):
-
-```bash
-./mvnw spring-boot:run "-Dspring-boot.run.arguments=--app.neighborhoods.import-file=data/sp-distritos.geojson '--app.neighborhoods.city=São Paulo'"
-```
-
-Valores com espaço, como `São Paulo`, precisam ficar entre aspas simples dentro de `spring-boot.run.arguments`.
-
-| Propriedade | Padrão | Descrição |
-|---|---|---|
-| `import-file` | — | caminho do GeoJSON |
-| `city` | — | cidade dos bairros importados |
-| `name-property` | `name` | propriedade com o nome do bairro |
-| `population-property` | `population` | propriedade com a população (opcional) |
-| `source-srid` | `4326` | sistema de coordenadas do arquivo (ex.: `31983` para SIRGAS 2000 / UTM 23S) |
-
-**Fontes dos dados de São Paulo:** limites dos distritos do [GeoSampa](https://geosampa.prefeitura.sp.gov.br) (Prefeitura de São Paulo) e população do Censo 2022 do [IBGE/SIDRA](https://sidra.ibge.gov.br/tabela/9923) (tabela 9923). O arquivo é gerado por `node scripts/build-sp-distritos.mjs`, que baixa as duas fontes e as cruza pelo nome do distrito.
-
-### Worker de classificação
-
-O worker consome `report.classification`, lê a foto no GridFS e publica o resultado para a API. Ele também atende `POST /api/classify`, que a API chama na hora do envio para recusar uma foto de outro tipo: a rota exige o usuário `CLASSIFIER_API_USER` e a senha `CLASSIFIER_API_PASSWORD` (HTTP Basic), os mesmos no `.env` dos dois, e a API precisa de `CLASSIFIER_URL` (em desenvolvimento, `http://localhost:8081`; no compose de produção já vem configurado). Sem esses valores, a conferência na hora fica desligada e só vale a classificação pela fila. Ele usa o mesmo `.env` da raiz e abre HTTP na porta `8081` (`WORKER_PORT`) só para isso e para ser monitorado: `/actuator/health` é público e mostra o estado do modelo, do RabbitMQ e do MongoDB; `/actuator/prometheus` exige o mesmo `METRICS_USER` e `METRICS_PASSWORD` da API; qualquer outra rota é recusada.
-
-O `docker compose up` da raiz já sobe o worker, com a porta `8081` aberta só na sua máquina, e lê o modelo em `classifier-worker/models/classifier.onnx`, onde o [treinamento](classifier-worker/training/README.md) manda colocá-lo. Sem o arquivo, o worker para na subida com `FileNotFoundException` e o `--wait` falha. Para usar o modelo de teste, ponha no `.env`:
-
-```
-CLASSIFIER_MODEL_DIR=./classifier-worker/src/test/resources/models
-CLASSIFIER_MODEL_FILE=color-test.onnx
-```
-
-Depois de trocar o código do worker, rode `docker compose up -d --build worker`. Para rodar fora do Docker, por exemplo para depurar no IntelliJ, pare o container com `docker compose stop worker`, para liberar a porta, e rode:
-
-```bash
-./mvnw -f classifier-worker/pom.xml package
-java -jar classifier-worker/target/classifier-worker-0.0.1-SNAPSHOT.jar --classifier.model=file:caminho/do/modelo.onnx
-```
-
-O modelo é treinado pelo notebook [`classifier-worker/training`](classifier-worker/training/README.md), no Google Colab, e os nomes das categorias vão gravados dentro do próprio `.onnx` (metadado `names`); o worker lê de lá, então a ordem dos rótulos nunca fica desalinhada com as saídas do modelo.
-
-Enquanto o modelo treinado não existe, dá para ver o fluxo inteiro com o modelo de teste, que classifica pela cor dominante da foto (vermelho = `POTHOLE`, verde = `TRASH`, azul = `OTHER`): `--classifier.model=file:classifier-worker/src/test/resources/models/color-test.onnx`.
-
-| Propriedade | Padrão | Descrição |
-|---|---|---|
-| `classifier.model` | `file:models/classifier.onnx` (ou `CLASSIFIER_MODEL`) | modelo ONNX |
-| `classifier.labels` | — (lidos do modelo) | só para modelos sem o metadado `names`; se informado junto com ele, precisa ser igual |
-| `classifier.model-version` | `dev` (ou `CLASSIFIER_MODEL_VERSION`) | enviado junto com cada resultado |
-| `classifier.model-sha256` | — (ou `CLASSIFIER_MODEL_SHA256`) | se informado, o worker só sobe se o modelo tiver esse SHA-256; o health mostra o SHA-256 do modelo carregado |
-| `app.classification.min-confidence` (API) | `0.6` | abaixo disso o relato fica marcado como `LOW_CONFIDENCE` |
-| `app.classification.precheck.timeout` (API) | `3s` (ou `CLASSIFIER_PRECHECK_TIMEOUT`) | quanto a API espera a conferência na hora do envio; com a IA ligada, use `10s` |
-| `classifier.ai.provider` | `onnx` (ou `CLASSIFIER_PROVIDER`) | `onnx`, `cascade` ou `claude`; veja a seção seguinte |
-| `classifier.ai.threshold` | `0.8` (ou `CLASSIFIER_CASCADE_THRESHOLD`) | no modo `cascade`, a confiança a partir da qual o ONNX decide sozinho |
-| `classifier.ai.model` | `claude-opus-5-5` (ou `CLASSIFIER_AI_MODEL`) | modelo da Anthropic consultado |
-
-#### Conferência com IA
-
-O ONNX é rápido e de graça, mas só conhece o que viu no treino. Para os casos difíceis, o worker pode perguntar a um modelo de visão da Anthropic (Claude) qual categoria a foto mostra:
-
-| `CLASSIFIER_PROVIDER` | O que acontece |
-|---|---|
-| `onnx` (padrão) | só o modelo local, como antes; nenhuma foto sai do servidor |
-| `cascade` | o ONNX classifica primeiro; com confiança abaixo de `CLASSIFIER_CASCADE_THRESHOLD` (0,8), a IA decide |
-| `claude` | a IA decide todas as fotos; o ONNX fica de reserva |
-
-- **Precisa de `ANTHROPIC_API_KEY`** no `.env` do worker. Sem ela, o worker não sobe nos modos `cascade` e `claude`.
-- **Papel restrito pelo system prompt.** As instruções vão no `system` da chamada e dizem que a IA só classifica a foto: não conversa nem executa outra tarefa. Qualquer texto que apareça na imagem (placa, papel, tela) é tratado como parte da cena, nunca como comando; se a foto tentar mudar esse comportamento, a resposta é `OTHER` com certeza baixa. A mensagem do usuário leva só a foto e o pedido de classificar.
-- **Resposta presa à lista de categorias.** O pedido usa saída estruturada com as categorias do próprio modelo ONNX (mais `OTHER`), então a IA não inventa categoria. Ela responde a certeza em palavras, e o worker traduz: alta = 0,95, media = 0,75, baixa = 0,5, para os limites de 0,6 e 0,8 valerem igual para as duas fontes.
-- **IA fora do ar não para nada.** Erro, recusa, resposta cortada ou demora acima de 20 s: vale a resposta do ONNX.
-- **Uma consulta por foto.** A API guarda o resultado da conferência feita no envio e só manda o relato para a fila quando ela não respondeu (worker fora, tempo esgotado ou a pessoa insistiu na categoria). Antes, toda foto passava duas vezes pelo classificador.
-- **Foto reduzida antes de sair:** no máximo 1280 px no lado maior, em JPEG, o que limita o custo por foto.
-- **Quem decidiu cada foto.** O worker devolve a origem junto com a categoria (`onnx`, `ai` ou `onnx_fallback`, quando a IA falhou), e a API grava em `report.classified_by`. O log do worker também diz, a cada foto: `Conferência no envio: POTHOLE (0,950) por ai`. Em "Meus relatos", o cidadão vê "Foto conferida pela IA" ou "pelo modelo do app".
-- **Custo e uso.** As métricas `classifier_decided_by_total{source}` (`onnx`, `ai`, `onnx_fallback`) e `classifier_ai_call_seconds{outcome}` mostram quantas fotos foram para a IA e quanto ela demorou. Antes de ligar, a métrica `classifier_confidence` do modo `onnx` já mostra a fração de fotos abaixo de 0,8, que é a fração que iria para a IA.
-- **Privacidade.** Com a IA ligada, as fotos que vão para ela saem do servidor para a Anthropic. Atualize a [página de privacidade](#privacidade-lgpd) e veja o item na [revisão jurídica](docs/revisao-juridica.md) antes de ligar.
-
-## Deploy em produção (VPS)
-
-A pasta [`deploy/`](deploy) sobe tudo num servidor com Docker:
-
-- **Caddy na frente.** Ele recebe a internet nas portas 80 e 443, obtém e renova sozinho o certificado HTTPS do domínio (Let's Encrypt) e redireciona HTTP para HTTPS.
-- **O resto fica na rede interna.** API, PostgreSQL, RabbitMQ, MongoDB e o worker (opcional) não têm porta aberta para fora.
-
-```
-celular ──HTTPS──▶ Caddy (80/443) ──▶ API ──▶ PostgreSQL · RabbitMQ · MongoDB
-                                   (rede interna do Docker)
-```
-
-**Servidor:** Ubuntu 24.04 com 2 vCPU, 4 GB de RAM e 40 GB de disco (Hetzner, DigitalOcean, Contabo, Magalu Cloud ou outro).
-
-1. **Aponte o domínio** para o IP do servidor, com um registro `A` no DNS (e `AAAA`, se tiver IPv6). Confira com `dig +short seudominio.com.br` antes de seguir: o Caddy só consegue o certificado quando o domínio já chega ao servidor.
-2. **Instale o Docker e libere as portas:**
-   ```bash
-   curl -fsSL https://get.docker.com | sh
-   ufw allow OpenSSH && ufw allow 80,443/tcp && ufw allow 443/udp && ufw enable
-   ```
-3. **Baixe o projeto e gere as variáveis.** O `init-env.sh` cria o `deploy/.env` com senhas e segredos aleatórios. Depois, preencha `BREVO_API_KEY` e `MAIL_FROM` no `deploy/.env`: sem eles, ninguém recebe o código para entrar.
-   ```bash
-   git clone https://github.com/caioeduardopereirafelix/Sp-Bem-Estar.git
-   cd Sp-Bem-Estar/deploy
-   ./init-env.sh seudominio.com.br ti@seudominio.com.br "Nome do órgão"
-   ```
-4. **Suba.** O primeiro build compila a API dentro do Docker e leva alguns minutos.
-   ```bash
-   docker compose up -d --build
-   docker compose ps              # todos "healthy"
-   docker compose logs -f caddy   # "certificate obtained successfully"
-   ```
-5. **Teste no celular.** Abra `https://seudominio.com.br`, toque em **Entrar**, no alto do app, e use o seu e-mail: o código chega pelo Brevo.
-6. **Ligue o backup diário, com cópia fora do servidor.** O `backup.sh` grava o dump do PostgreSQL e das fotos (MongoDB) em `deploy/backups`, onde guarda 14 dias. Com `RESTIC_REPOSITORY`, ele também manda a cópia criptografada para um bucket compatível com S3, pelo [restic](https://restic.net) num container: não precisa instalar nada no servidor. Lá ficam 7 cópias diárias, 4 semanais e 6 mensais, e o repositório é conferido a cada execução.
-   1. Crie um bucket fora deste servidor. Pode ser o Object Storage da Magalu Cloud, em outra região, ou outro provedor (Backblaze B2, Cloudflare R2). Crie também uma chave de acesso que só enxergue esse bucket.
-   2. No `deploy/.env`, preencha `RESTIC_REPOSITORY` (por exemplo, `s3:https://endpoint-do-provedor/nome-do-bucket`), `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`. A `RESTIC_PASSWORD` o `init-env.sh` já gerou. **Guarde-a num gerenciador de senhas, fora do servidor**: sem ela, a cópia não abre, nem por você.
-   3. Agende:
-      ```bash
-      (crontab -l 2>/dev/null; echo "30 3 * * * $PWD/backup.sh >> /var/log/spbemestar-backup.log 2>&1") | crontab -
-      ```
-   4. Opcional, mas recomendado: crie um check diário no [Healthchecks.io](https://healthchecks.io) e ponha a URL em `BACKUP_HEARTBEAT_URL`. O script avisa quando termina, ou chama `/fail` se algo falhar, e o Healthchecks alerta quando o backup falha ou para de rodar.
-
-   **Restaurar:** `./restore.sh --list` mostra as cópias guardadas. `./restore.sh` (ou `./restore.sh <id>`) baixa a cópia e confere os arquivos sem mexer em nada. `./restore.sh --apply` troca os dados atuais pelos da cópia: para a API e o worker, recria o banco, restaura as fotos e sobe os dois de novo, depois de você digitar `restaurar`. Sem `RESTIC_REPOSITORY`, ele usa a cópia local mais recente. Teste a restauração de tempos em tempos: um backup que nunca foi restaurado não está testado.
-7. **Ligue o alerta de queda.** O `monitor.sh` roda a cada minuto. Ele confere:
-   - se `https://seudominio.com.br/actuator/health` responde `UP` passando pelo Caddy, como chega para quem abre o site;
-   - se cada container está rodando e saudável, o worker incluído;
-   - se o disco passou de 90% (`MONITOR_DISK_LIMIT`).
-
-   Quando algo falha em duas verificações seguidas, ele manda um e-mail pelo Brevo para `ALERT_EMAIL` (sem ele, para o `ACME_EMAIL`), com o que falhou e os comandos para investigar. Quando tudo volta, manda outro. Enquanto nada muda, não repete o aviso, e um reinício rápido num deploy não gera alerta.
-   ```bash
-   (crontab -l 2>/dev/null; echo "* * * * * $PWD/monitor.sh >> /var/log/spbemestar-monitor.log 2>&1") | crontab -
-   ```
-   O IP do servidor precisa estar autorizado no Brevo (Security → Authorised IPs), ou o alerta não sai, igual ao código de acesso.
-8. **Cubra a queda do servidor inteiro.** Se a máquina cair, o `monitor.sh` cai junto. Para isso existem os serviços externos, gratuitos para um site:
-   - **[Healthchecks.io](https://healthchecks.io)**: crie um check com período de 1 minuto e tolerância de 5. Copie a URL de ping para `MONITOR_HEARTBEAT_URL` no `deploy/.env`. O `monitor.sh` faz o ping a cada execução, ou o ping de falha (`/fail`) quando encontra problema, e o Healthchecks avisa por e-mail, Telegram ou WhatsApp quando os pings param. Ele cobre o servidor desligado, a rede caída e o Brevo recusando os e-mails.
-   - **[UptimeRobot](https://uptimerobot.com)**: um monitor HTTP(S) em `https://seudominio.com.br/actuator/health`, com a palavra-chave `"UP"`, a cada 5 minutos. Ele confere o site de fora, inclusive o DNS e o certificado.
-
-**Atualizar:** `git pull && docker compose up -d --build`. As migrations do banco rodam sozinhas na subida.
-
-**Classificador:** o worker sobe junto com o resto e precisa do modelo treinado em `deploy/models/classifier.onnx`, legível pelo usuário do container (`chmod 644 deploy/models/classifier.onnx`). Sem o arquivo, só o worker fica reiniciando: a API aceita os relatos normalmente, mas eles ficam sem classificação automática até o modelo chegar. Para garantir que subiu o modelo certo, ponha o resultado de `sha256sum deploy/models/classifier.onnx` em `CLASSIFIER_MODEL_SHA256` no `deploy/.env`: com outro arquivo, o worker recusa subir e diz os dois SHA-256.
-
-**Senhas sem `$`.** O Docker Compose lê `$` como início de variável e corta o valor, então o container recebe uma senha diferente da escrita no `.env`. O `init-env.sh` só gera letras e números; se você editar uma senha à mão, mantenha assim.
-
-O que o compose já configura:
-- **Rate limit** ligado. A API lê o IP do cliente no `X-Forwarded-For` (`SERVER_FORWARD_HEADERS_STRATEGY=native`), e o Caddy substitui esse cabeçalho pelo IP real, então ninguém escapa do limite forjando um.
-- **Distritos de São Paulo** importados a cada subida (a importação é idempotente).
-- **Swagger desligado** e **`/actuator/prometheus` bloqueado** no Caddy.
-- **Cache dos arquivos do mapa:** HTML, JS, CSS e ícones saem com `Cache-Control: no-cache` e um ETag calculado pelo conteúdo. O navegador confere a cada visita e só baixa de novo o que mudou; o resto volta como `304`. O ETag vem do conteúdo, e não da data, porque o jar é reprodutível e todos os arquivos dentro dele têm a mesma data: com `Last-Modified`, um JS novo pareceria igual ao antigo. As fontes ficam 30 dias no cache. As respostas da API continuam com `no-store`.
-- **Sem log de acesso** no Caddy, para não gravar o IP dos cidadãos.
-- **Logs em JSON** no console.
-- **Rotação de logs** em todos os containers: até 5 arquivos de 10 MB cada, com os antigos comprimidos. O log de um container não passa de 50 MB e não enche o disco do servidor. `docker compose logs` continua mostrando o que ainda está guardado.
-- A API roda com um usuário sem privilégios e com locale UTF-8, sem o qual os acentos das variáveis de ambiente quebram.
-
-> Antes de divulgar o endereço, revise com o jurídico o texto de [`/privacidade.html`](src/main/resources/static/privacidade.html) e de [`/termos.html`](src/main/resources/static/termos.html), seguindo a lista de [`docs/revisao-juridica.md`](docs/revisao-juridica.md), e confira `PRIVACY_CONTROLLER` e `PRIVACY_CONTACT` no `deploy/.env`.
-
-## Deploy na AWS (plano gratuito)
-
-A pasta [`infra/aws/`](infra/aws) cria com Terraform tudo o que o deploy precisa numa conta da AWS. O tamanho foi escolhido para caber no crédito do plano gratuito: cerca de US$ 22 por mês, ou uns US$ 130 nos 6 meses do plano.
+O Relata SP está no ar em **[relatasp.com.br](https://relatasp.com.br)**, na AWS. A pasta [`infra/aws/`](infra/aws) descreve toda a infraestrutura em Terraform, e a pasta [`deploy/`](deploy) tem o Docker Compose que roda no servidor. O tamanho foi escolhido para caber no crédito do plano gratuito, cerca de US$ 22 por mês.
 
 ```
 GitHub Actions ──OIDC──▶ ECR (imagens)          celular ──HTTPS──▶ Elastic IP
@@ -585,66 +407,29 @@ GitHub Actions ──OIDC──▶ ECR (imagens)          celular ──HTTPS─
 | Recurso | Para quê |
 |---|---|
 | VPC própria, sub-rede pública e Security Group | Só as portas 80 e 443 ficam abertas. Não há SSH: o acesso ao servidor é pelo SSM Session Manager. |
-| EC2 t3.small (2 vCPU, 2 GB) com 2 GB de swap | Roda o mesmo `deploy/docker-compose.yml` da VPS, com o [`docker-compose.aws.yml`](deploy/docker-compose.aws.yml) por cima: as imagens vêm do ECR, e cada container tem um limite de memória para caber em 2 GB. CPU em modo `standard`, para não haver cobrança extra por crédito de CPU. |
-| Elastic IP + `sslip.io` | Endereço fixo e um domínio gratuito (`1-2-3-4.sslip.io` aponta para `1.2.3.4`). O Caddy tira o certificado HTTPS sozinho. Para usar um domínio seu, aponte um registro `A` (e o `www`) para o IP, espere o DNS responder e grave `/spbemestar/DOMAIN` no Parameter Store; o próximo deploy troca o endereço e o `www` passa a redirecionar para o domínio. |
+| EC2 t3.small (2 vCPU, 2 GB) com 2 GB de swap | Roda o Docker Compose com as imagens do ECR, e cada container tem um limite de memória para caber em 2 GB. CPU em modo `standard`, para não haver cobrança extra por crédito de CPU. |
+| Elastic IP + domínio próprio | Endereço fixo; o domínio vem do Parameter Store, e o `www` redireciona para ele. |
 | ECR | Uma imagem da API e uma do worker por commit. Guarda as 5 mais recentes e analisa as vulnerabilidades no envio. |
-| S3 | O backup criptografado do restic (`restic/`) e o modelo do classificador (`models/`). Bloqueado para acesso público. |
+| S3 | O backup diário criptografado do restic e o modelo do classificador. Bloqueado para acesso público. |
 | IAM | A EC2 lê o ECR, o bucket e os segredos do Parameter Store pela própria função, sem chave guardada no servidor. O GitHub Actions entra por OIDC, só a partir da branch `main`, e só consegue enviar imagens e rodar o deploy nessa instância. |
 | CloudWatch | Recupera a instância se o hardware da AWS falhar e reinicia se o sistema parar de responder, avisando por e-mail. |
-| AWS Budgets | Avisa por e-mail quando o gasto do mês passa de 40% e de 100% de `monthly_budget_usd` (US$ 25), ou quando a previsão passa do limite. Ele conta o gasto **antes** dos créditos, para o aviso chegar enquanto ainda há crédito. |
+| AWS Budgets | Avisa por e-mail quando o gasto do mês passa de 40% e de 100% do orçamento, contando o gasto **antes** dos créditos. |
 
-A região é `us-east-1`, cerca de 40% mais barata que São Paulo, e a latência de ~120 ms não pesa numa demo. O PostGIS não tem imagem ARM confiável, por isso a instância é x86 (t3) e não Graviton (t4g).
+A região é `us-east-1`, cerca de 40% mais barata que São Paulo. O PostGIS não tem imagem ARM confiável, por isso a instância é x86 (t3) e não Graviton (t4g).
 
-**Pré-requisitos:** uma conta da AWS com um usuário administrador (não use a conta raiz no dia a dia), o [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configurado com `aws configure`, o [plugin do Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) e o [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 ou mais novo.
+**Deploy contínuo.** Cada merge na `main` passa pelo CI, gera as imagens, envia para o ECR e roda o deploy no servidor pelo SSM. Os segredos ficam no Parameter Store e são copiados para o servidor a cada deploy; as migrations do banco rodam sozinhas na subida.
 
-1. **Crie a infraestrutura.** Leva uns 3 minutos.
-   ```bash
-   cd infra/aws
-   cp terraform.tfvars.example terraform.tfvars   # preencha alert_email e privacy_controller
-   terraform init
-   terraform apply
-   ```
-   Confirme a inscrição no e-mail "AWS Notification - Subscription Confirmation", ou os alertas do CloudWatch não chegam. Se a conta já tiver o provedor OIDC do GitHub, use `create_github_oidc_provider = false`.
-2. **Envie o modelo do classificador.**
-   ```bash
-   aws s3 cp classifier.onnx "s3://$(terraform output -raw data_bucket)/models/classifier.onnx"
-   ```
-3. **Guarde os segredos no Parameter Store.** O deploy copia para o `deploy/.env` do servidor tudo o que estiver em `/spbemestar/`. O parâmetro padrão é gratuito.
-   ```bash
-   aws ssm put-parameter --name /spbemestar/BREVO_API_KEY --type SecureString --value "<chave da Brevo>"
-   aws ssm put-parameter --name /spbemestar/MAIL_FROM --type String --value "nao-responda@seudominio.com.br"
-   aws ssm put-parameter --name /spbemestar/ANTHROPIC_API_KEY --type SecureString --value "<chave da Anthropic>"
-   aws ssm put-parameter --name /spbemestar/CLASSIFIER_PROVIDER --type String --value cascade
-   ```
-   Para trocar um valor, rode de novo com `--overwrite` e faça um novo deploy. No Brevo, autorize o IP de `terraform output -raw public_ip` em Security → Authorised IPs.
-4. **Ligue o deploy no GitHub.** Rode `terraform output github_variables` e crie cada par como variável do repositório, em Settings → Secrets and variables → Actions → **Variables**. Nenhum é segredo: o acesso vem do OIDC.
-5. **Faça o primeiro deploy**, uns 5 minutos depois do `apply`, quando a instância terminou de instalar o Docker. Em Actions → **Deploy AWS** → Run workflow. O workflow gera as duas imagens, envia para o ECR e roda o [`deploy/aws/deploy.sh`](deploy/aws/deploy.sh) no servidor pelo SSM. Na primeira vez, o script cria o `deploy/.env` com senhas aleatórias (pelo `init-env.sh`), aponta o backup para o S3 e agenda o backup diário e o `monitor.sh`. Depois disso, cada push na `main` que passa no CI é publicado sozinho.
-6. **Abra o endereço** de `terraform output -raw url`. O certificado sai em alguns segundos na primeira visita.
-
-**Acessar o servidor**, sem SSH:
-```bash
-aws ssm start-session --target "$(terraform output -raw instance_id)"
-sudo -i
-cd /opt/spbemestar/deploy && docker compose ps && docker compose logs --tail 100 api
-```
-Guarde a `RESTIC_PASSWORD` do `/opt/spbemestar/deploy/.env` num gerenciador de senhas: sem ela, o backup do S3 não abre. O `./restore.sh` funciona igual ao da VPS.
-
-**Desligar tudo:** esvazie o bucket (`aws s3 rm "s3://$(terraform output -raw data_bucket)" --recursive`) e rode `terraform destroy`. Os dados do servidor e os backups são apagados.
-
-> O plano gratuito da AWS dá até US$ 200 em créditos e vale por 6 meses. Quando ele acaba, a conta precisa virar paga, ou é encerrada. Fique de olho nos e-mails do Budgets.
+**Na borda e no servidor:**
+- **Caddy na frente.** Recebe as portas 80 e 443, obtém e renova sozinho o certificado HTTPS (Let's Encrypt) e redireciona HTTP para HTTPS. O resto (API, worker, bancos e fila) fica só na rede interna do Docker.
+- **Rate limit com o IP real.** A API lê o IP no `X-Forwarded-For`, e o Caddy substitui esse cabeçalho, então ninguém escapa do limite forjando um.
+- **Swagger desligado** e **`/actuator/prometheus` bloqueado** para fora.
+- **Cache dos arquivos do mapa** com `Cache-Control: no-cache` e ETag calculado pelo conteúdo: o navegador só baixa de novo o que mudou.
+- **Sem log de acesso** no Caddy, para não gravar o IP dos cidadãos; logs em JSON com rotação, para não encher o disco.
+- A API roda com um usuário sem privilégios.
 
 ## Observabilidade
 
-```bash
-# Prometheus, Grafana, Loki e Alloy, além dos serviços de sempre
-docker compose --profile observability up -d --wait
-
-# API e worker gravando o log em JSON em ./logs, de onde o Alloy lê
-LOG_FILE=logs/api.log ./mvnw spring-boot:run
-LOG_FILE=logs/worker.log java -jar classifier-worker/target/classifier-worker-0.0.1-SNAPSHOT.jar
-```
-
-O Grafana abre direto no dashboard **Relata SP** (http://localhost:3000), com saúde da API e do worker, latência e erros, relatos e classificação, filas, segurança, JVM e os logs. A configuração fica em [`observability/`](observability) e é carregada na subida; o dashboard não é editável pela interface, para o arquivo continuar sendo a fonte.
+O Grafana tem o dashboard **Relata SP**, com saúde da API e do worker, latência e erros, relatos e classificação, filas, segurança, JVM e os logs. A configuração fica em [`observability/`](observability) (Prometheus, Loki, Alloy e o dashboard provisionado); o dashboard não é editável pela interface, para o arquivo continuar sendo a fonte.
 
 **traceId de ponta a ponta.** Toda resposta da API traz o header `X-Trace-Id`, e o mesmo id aparece em cada linha de log do pedido, segue pela outbox (a coluna `trace_parent` guarda o contexto, porque a publicação roda depois, num job) e pelo RabbitMQ (header W3C `traceparent`) até o worker e o resultado da classificação. Um erro inesperado responde 500 sem detalhes internos e com o código para o suporte:
 
@@ -676,20 +461,13 @@ Esse código vai no filtro **traceId** do painel de logs, ou direto no Loki: `{s
 
 Os medidores de fila e de chamados são lidos do banco a cada 30 s (`app.observability.backlog-interval`), não a cada scrape. Os contadores de eventos raros já começam em zero, porque o Prometheus não enxerga o primeiro incremento de uma série nova e um alerta como o de refresh reutilizado não dispararia.
 
-**Alertas.** As regras ficam em [`observability/prometheus/alerts.yml`](observability/prometheus/alerts.yml), com testes em `alerts.test.yml` que o CI roda com o `promtool`: API ou worker fora, mais de 5% de respostas 5xx, p95 acima de 1 s, outbox parada, mensagens na DLQ, worker rejeitando fotos, confiança do modelo em queda, força bruta no login e refresh token reutilizado. Elas aparecem em http://localhost:9090/alerts e no painel; para receber notificação, ligue um Alertmanager ao Prometheus.
-
-> O Prometheus lê a API e o worker em `host.docker.internal:8080` e `:8081`, onde eles rodam em desenvolvimento. Em produção, troque os alvos em `observability/prometheus/prometheus.yml`. O exportador OTLP de métricas do OpenTelemetry fica desligado, porque as métricas já saem pelo Prometheus.
+**Alertas.** As regras ficam em [`observability/prometheus/alerts.yml`](observability/prometheus/alerts.yml), com testes em `alerts.test.yml` que o CI roda com o `promtool`: API ou worker fora, mais de 5% de respostas 5xx, p95 acima de 1 s, outbox parada, mensagens na DLQ, worker rejeitando fotos, confiança do modelo em queda, força bruta no login e refresh token reutilizado.
 
 ## Testes
 
-Os testes de integração usam **Testcontainers** com PostGIS, RabbitMQ e MongoDB reais — sem mocks de banco. É necessário ter o Docker em execução.
+Os testes de integração usam **Testcontainers** com PostGIS, RabbitMQ e MongoDB reais, sem mocks de banco.
 
 O [CI](.github/workflows/ci.yml) roda as duas suítes em paralelo a cada pull request e a cada push na `main`; quando um teste falha, os relatórios do Surefire ficam disponíveis como artefato da execução.
-
-```bash
-./mvnw verify                                # API
-./mvnw -f classifier-worker/pom.xml verify   # worker de classificação
-```
 
 Cenários cobertos:
 - relatos próximos da mesma categoria são agrupados no mesmo chamado;
@@ -745,13 +523,12 @@ src/main/resources/static/js/
 └── login.js      # entrada por código e conta
 ```
 
-A stack de monitoramento do `docker compose --profile observability` fica em `observability/`: configuração e alertas do Prometheus, Loki, Alloy e o dashboard provisionado do Grafana.
+A configuração de monitoramento fica em `observability/`: configuração e alertas do Prometheus, Loki, Alloy e o dashboard provisionado do Grafana.
 
 O worker de classificação é um projeto Maven à parte, na mesma estrutura de camadas:
 
 ```
 classifier-worker/
-├── scripts/make_test_model.py   # gera os modelos ONNX usados nos testes
 ├── training/                    # notebook de treino no Google Colab
 └── src/main/java/com/br/relatasp/classifier/
     ├── listener/   # consumo de ReportCreated

@@ -1,6 +1,6 @@
 # Treino do classificador
 
-[![Abrir no Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/caioeduardopereirafelix/Sp-Bem-Estar/blob/main/classifier-worker/training/train_classifier.ipynb)
+[![Abrir no Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/caioeduardopereirafelix/RelataSP/blob/main/classifier-worker/training/train_classifier.ipynb)
 
 O notebook [`train_classifier.ipynb`](train_classifier.ipynb) treina o modelo que o worker usa para conferir se a foto de um relato mostra o problema informado. Ele roda no Google Colab, com GPU gratuita, e entrega o `classifier.onnx` pronto para o worker.
 

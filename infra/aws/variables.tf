@@ -34,7 +34,7 @@ variable "privacy_controller" {
 
 variable "github_repository" {
   type    = string
-  default = "caioeduardopereirafelix/Sp-Bem-Estar"
+  default = "caioeduardopereirafelix/RelataSP"
 }
 
 variable "github_owner_id" {
