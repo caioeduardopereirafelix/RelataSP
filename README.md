@@ -4,7 +4,7 @@
 
 **[Abrir o Relata SP](https://relatasp.com.br)** · [Arquitetura](#arquitetura) · [Decisões técnicas](#decisões-técnicas) · [Stack](#stack)
 
-[![CI](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/Sp-Bem-Estar/actions/workflows/ci.yml)
+[![CI](https://github.com/caioeduardopereirafelix/RelataSP/actions/workflows/ci.yml/badge.svg)](https://github.com/caioeduardopereirafelix/RelataSP/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-blue)
